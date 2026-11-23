@@ -48,12 +48,31 @@ func defaultInstallDir() string {
 }
 
 func printBanner() {
+	const innerWidth = 54
+	border := strings.Repeat("═", innerWidth)
+	meta := fmt.Sprintf("v%s (%s/%s)", installerVersion, runtime.GOOS, runtime.GOARCH)
+
+	row := func(art, style, text string) {
+		prefix := "  " + art + "  "
+		visLen := len([]rune(prefix)) + len([]rune(text))
+		pad := innerWidth - visLen
+		if pad < 1 {
+			pad = 1
+		}
+		fmt.Printf("%s%s  ║%s%s%s%s%s%s%s%s║%s\n",
+			bold, pink, reset,
+			prefix, style, text, reset,
+			strings.Repeat(" ", pad),
+			bold, pink, reset,
+		)
+	}
+
 	fmt.Println()
-	fmt.Printf("%s%s  ╔══════════════════════════════════════════════════════╗%s\n", bold, pink, reset)
-	fmt.Printf("%s%s  ║%s    /\\      %sFakeScript + fkspm Visual Installer%s    %s%s║%s\n", bold, pink, reset, bold+cyan, reset, bold, pink, reset)
-	fmt.Printf("%s%s  ║%s   /fs\\     %sZero-Symbol AOT Compiler & Pkg Manager%s  %s%s║%s\n", bold, pink, reset, dim, reset, bold, pink, reset)
-	fmt.Printf("%s%s  ║%s  /____\\    %sv%s (%s/%s)%s                      %s%s║%s\n", bold, pink, reset, yellow, installerVersion, runtime.GOOS, runtime.GOARCH, reset, bold, pink, reset)
-	fmt.Printf("%s%s  ╚══════════════════════════════════════════════════════╝%s\n", bold, pink, reset)
+	fmt.Printf("%s%s  ╔%s╗%s\n", bold, pink, border, reset)
+	row("  /\\  ", bold+cyan, "FakeScript + fkspm Visual Installer")
+	row(" /fs\\ ", dim, "Zero-Symbol AOT Compiler & Pkg Manager")
+	row("/____\\", yellow, meta)
+	fmt.Printf("%s%s  ╚%s╝%s\n", bold, pink, border, reset)
 	fmt.Println()
 }
 
