@@ -342,3 +342,81 @@ exec main
 		t.Fatalf("got:\n%q\nwant:\n%q", got, want)
 	}
 }
+
+func TestNetStdlibAndHttpModuleCompile(t *testing.T) {
+	projDir := t.TempDir()
+	httpDir := filepath.Join(projDir, "fkspm_modules", "http")
+	if err := os.MkdirAll(httpDir, 0755); err != nil {
+		t.Fatal(err)
+	}
+	libSrc := `
+import net
+
+fn get with text url returns text do
+    give back get of net contains url
+end
+
+fn post with text url and text body returns text do
+    give back post of net contains url and body
+end
+
+fn isok with text url returns flag do
+    let code be status of net contains url
+    give back code is at least 200 and code is under 300
+end
+
+fn health with text path do
+    route of net contains path and say ok end
+end
+
+fn serve with num port do
+    serve of net contains port
+end
+`
+	if err := os.WriteFile(filepath.Join(httpDir, "lib.fks"), []byte(libSrc), 0644); err != nil {
+		t.Fatal(err)
+	}
+
+	appSrc := `
+import print
+import http
+
+fn main do
+    health of http contains say /health end
+    if false do
+        let body be get of http contains say http://127.0.0.1:9999/health end
+        let ok be isok of http contains say http://127.0.0.1:9999/health end
+        let res be post of http contains say http://127.0.0.1:9999/items end and say hello end
+        ln of print contains body and ok and res
+        serve of http contains 8080
+    end
+    ln of print contains say http ready end
+end
+
+exec main
+`
+	goCode, err := compileSourceInDir(appSrc, projDir)
+	if err != nil {
+		t.Fatalf("compileSourceInDir failed: %v", err)
+	}
+	tmpGo := filepath.Join(projDir, "main.go")
+	if err := os.WriteFile(tmpGo, []byte(goCode), 0644); err != nil {
+		t.Fatal(err)
+	}
+	ext := ""
+	if runtime.GOOS == "windows" {
+		ext = ".exe"
+	}
+	bin := filepath.Join(projDir, "httpapp"+ext)
+	if out, err := exec.Command("go", "build", "-o", bin, tmpGo).CombinedOutput(); err != nil {
+		t.Fatalf("go build failed: %v\n%s\n%s", err, string(out), goCode)
+	}
+	outBytes, err := exec.Command(bin).CombinedOutput()
+	if err != nil {
+		t.Fatalf("run failed: %v\n%s", err, string(outBytes))
+	}
+	got := strings.ReplaceAll(string(outBytes), "\r\n", "\n")
+	if got != "http ready\n" {
+		t.Fatalf("got %q, want %q", got, "http ready\n")
+	}
+}

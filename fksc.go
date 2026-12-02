@@ -13,7 +13,7 @@ import (
 	"unicode"
 )
 
-const fkscVersion = "3.1.0"
+const fkscVersion = "3.2.0"
 
 // ============================================================================
 // 1. LEXER
@@ -1620,6 +1620,15 @@ var stdlibModules = map[string]map[string]ModMethodSig{
 		"now":   {Args: []Type{}, Ret: TypeNum},
 		"sleep": {Args: []Type{TypeNum}, Ret: TypeVoid},
 	},
+	"net": {
+		"get":    {Args: []Type{TypeText}, Ret: TypeText},
+		"post":   {Args: []Type{TypeText, TypeText}, Ret: TypeText},
+		"put":    {Args: []Type{TypeText, TypeText}, Ret: TypeText},
+		"delete": {Args: []Type{TypeText}, Ret: TypeText},
+		"status": {Args: []Type{TypeText}, Ret: TypeNum},
+		"route":  {Args: []Type{TypeText, TypeText}, Ret: TypeVoid},
+		"serve":  {Args: []Type{TypeNum}, Ret: TypeVoid},
+	},
 }
 
 type Checker struct {
@@ -2566,6 +2575,42 @@ func (g *CodeGen) emitModCall(e *ModCallExpr) string {
 		case "sleep":
 			return fmt.Sprintf("time.Sleep(time.Duration(%s) * time.Millisecond)", args[0])
 		}
+
+	case "net":
+		g.imports["net/http"] = true
+		switch e.Method {
+		case "get":
+			g.imports["io"] = true
+			g.imports["strings"] = true
+			g.helpers["net_req"] = true
+			return fmt.Sprintf(`fks_net_request("GET", %s, "")`, args[0])
+		case "post":
+			g.imports["io"] = true
+			g.imports["strings"] = true
+			g.helpers["net_req"] = true
+			return fmt.Sprintf(`fks_net_request("POST", %s, %s)`, args[0], args[1])
+		case "put":
+			g.imports["io"] = true
+			g.imports["strings"] = true
+			g.helpers["net_req"] = true
+			return fmt.Sprintf(`fks_net_request("PUT", %s, %s)`, args[0], args[1])
+		case "delete":
+			g.imports["io"] = true
+			g.imports["strings"] = true
+			g.helpers["net_req"] = true
+			return fmt.Sprintf(`fks_net_request("DELETE", %s, "")`, args[0])
+		case "status":
+			g.helpers["net_status"] = true
+			return fmt.Sprintf("fks_net_status(%s)", args[0])
+		case "route":
+			g.imports["fmt"] = true
+			g.helpers["net_server"] = true
+			return fmt.Sprintf("fks_net_route(%s, %s)", args[0], args[1])
+		case "serve":
+			g.imports["fmt"] = true
+			g.helpers["net_server"] = true
+			return fmt.Sprintf("fks_net_serve(%s)", args[0])
+		}
 	}
 
 	// External fkspm_modules package call
@@ -2662,6 +2707,60 @@ func fks_read_line() string {
 		b.WriteString(`func fks_file_exists(path string) bool {
 	_, err := os.Stat(path)
 	return err == nil
+}
+
+`)
+	}
+	if g.helpers["net_req"] {
+		b.WriteString(`func fks_net_request(method, url, body string) string {
+	var bodyReader io.Reader
+	if body != "" {
+		bodyReader = strings.NewReader(body)
+	}
+	req, err := http.NewRequest(method, url, bodyReader)
+	if err != nil {
+		return ""
+	}
+	if body != "" {
+		req.Header.Set("Content-Type", "application/json")
+	}
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		return ""
+	}
+	defer resp.Body.Close()
+	data, err := io.ReadAll(resp.Body)
+	if err != nil {
+		return ""
+	}
+	return string(data)
+}
+
+`)
+	}
+	if g.helpers["net_status"] {
+		b.WriteString(`func fks_net_status(url string) int64 {
+	resp, err := http.Get(url)
+	if err != nil {
+		return 0
+	}
+	defer resp.Body.Close()
+	return int64(resp.StatusCode)
+}
+
+`)
+	}
+	if g.helpers["net_server"] {
+		b.WriteString(`var fks_http_mux = http.NewServeMux()
+
+func fks_net_route(path, response string) {
+	fks_http_mux.HandleFunc(path, func(w http.ResponseWriter, r *http.Request) {
+		_, _ = fmt.Fprint(w, response)
+	})
+}
+
+func fks_net_serve(port int64) {
+	_ = http.ListenAndServe(fmt.Sprintf(":%d", port), fks_http_mux)
 }
 
 `)
@@ -2861,14 +2960,14 @@ func main() {
 		stem := strings.TrimSuffix(filePath, ".fks")
 		tmpDir, err := os.MkdirTemp("", "fksc_build_*")
 		if err != nil {
-			fmt.Fprintln(os.Stderr, "\033[31mTemp dir error: %v\033[0m\n", err)
+			fmt.Fprintf(os.Stderr, "\033[31mTemp dir error: %v\033[0m\n", err)
 			os.Exit(1)
 		}
 		defer os.RemoveAll(tmpDir)
 
 		tmpGo := filepath.Join(tmpDir, "main.go")
 		if err := os.WriteFile(tmpGo, []byte(goCode), 0644); err != nil {
-			fmt.Fprintln(os.Stderr, "\033[31mWrite temp Go error: %v\033[0m\n", err)
+			fmt.Fprintf(os.Stderr, "\033[31mWrite temp Go error: %v\033[0m\n", err)
 			os.Exit(1)
 		}
 
