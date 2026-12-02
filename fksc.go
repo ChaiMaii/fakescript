@@ -2772,7 +2772,7 @@ func fks_net_serve(port int64) {
 // 6. COMPILER PIPELINE & CLI
 // ============================================================================
 
-func findExternalModuleFile(baseDir, modName string) (string, bool) {
+func findExternalModuleFile(baseDir, modName, selfPath string) (string, bool) {
 	if baseDir == "" {
 		return "", false
 	}
@@ -2795,15 +2795,17 @@ func findExternalModuleFile(baseDir, modName string) (string, bool) {
 		}
 		dir = parent
 	}
-	// Fallback: local sibling <modName>.fks in baseDir
-	local := filepath.Join(baseDir, modName+".fks")
-	if info, err := os.Stat(local); err == nil && !info.IsDir() {
-		return local, true
+	// Fallback: local sibling <modName>.fks in baseDir (never self-import the entry file!)
+	local, err := filepath.Abs(filepath.Join(baseDir, modName+".fks"))
+	if err == nil && !strings.EqualFold(local, selfPath) {
+		if info, err := os.Stat(local); err == nil && !info.IsDir() {
+			return local, true
+		}
 	}
 	return "", false
 }
 
-func loadExternalModules(prog *Program, baseDir string, loaded map[string]*ExtModule, order *[]string, visiting map[string]bool) error {
+func loadExternalModules(prog *Program, baseDir, selfPath string, loaded map[string]*ExtModule, order *[]string, visiting map[string]bool) error {
 	for _, imp := range prog.Imports {
 		if _, isStd := stdlibModules[imp.Module]; isStd {
 			continue
@@ -2814,7 +2816,7 @@ func loadExternalModules(prog *Program, baseDir string, loaded map[string]*ExtMo
 		if visiting[imp.Module] {
 			return &CompileError{Line: imp.Line, Msg: fmt.Sprintf("circular module import involving %q", imp.Module)}
 		}
-		modPath, found := findExternalModuleFile(baseDir, imp.Module)
+		modPath, found := findExternalModuleFile(baseDir, imp.Module, selfPath)
 		if !found {
 			// Let the type checker report the clean unknown module error
 			continue
@@ -2832,7 +2834,7 @@ func loadExternalModules(prog *Program, baseDir string, loaded map[string]*ExtMo
 		if err != nil {
 			return fmt.Errorf("in module %q (%s): %w", imp.Module, modPath, err)
 		}
-		if err := loadExternalModules(modProg, filepath.Dir(modPath), loaded, order, visiting); err != nil {
+		if err := loadExternalModules(modProg, filepath.Dir(modPath), modPath, loaded, order, visiting); err != nil {
 			return err
 		}
 		funcs := map[string]*FuncDecl{}
@@ -2856,6 +2858,10 @@ func compileSource(src string) (string, error) {
 }
 
 func compileSourceInDir(src, baseDir string) (string, error) {
+	return compileSourceFile(src, baseDir, "")
+}
+
+func compileSourceFile(src, baseDir, selfPath string) (string, error) {
 	tokens, err := lex(src)
 	if err != nil {
 		return "", err
@@ -2866,7 +2872,13 @@ func compileSourceInDir(src, baseDir string) (string, error) {
 	}
 	prog.ExtModules = map[string]*ExtModule{}
 	if baseDir != "" {
-		if err := loadExternalModules(prog, baseDir, prog.ExtModules, &prog.ExtOrder, map[string]bool{}); err != nil {
+		absSelf := selfPath
+		if absSelf != "" {
+			if a, err := filepath.Abs(absSelf); err == nil {
+				absSelf = a
+			}
+		}
+		if err := loadExternalModules(prog, baseDir, absSelf, prog.ExtModules, &prog.ExtOrder, map[string]bool{}); err != nil {
 			return "", err
 		}
 	}
@@ -2941,7 +2953,7 @@ func main() {
 	}
 	src := string(rawSrc)
 
-	goCode, err := compileSourceInDir(src, filepath.Dir(filePath))
+	goCode, err := compileSourceFile(src, filepath.Dir(filePath), filePath)
 	if err != nil {
 		fmt.Fprintln(os.Stderr, formatErrorWithContext(filePath, src, err))
 		os.Exit(1)
